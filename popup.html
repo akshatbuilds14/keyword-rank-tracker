@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Keyword Rank Tracker</title><link rel="stylesheet" href="style.css"></head>
+<body><header><h1>Keyword Rank Tracker</h1><p>Google organic results · up to 100 positions</p></header><main>
+<label>Target website / domain<input id="domain" placeholder="example.com"></label>
+<label>Keywords <small>Separate keywords with a new line, comma or semicolon</small><textarea id="keywords" rows="6" placeholder="indian furniture websites&#10;modern furniture India&#10;home storage furniture"></textarea></label>
+<details><summary>Search URL settings</summary><label>Start URL template<input id="template" value="https://www.google.com/search?q={keyword}&start={start}"></label><p class="hint">Use {keyword} and {start}. Google uses start=0, 10, 20 … 90 (positions 1–100).</p></details>
+<div class="actions"><button id="run">Check rankings</button><button id="resume" class="secondary" disabled>Resume interrupted keyword</button><button id="stop" class="secondary" disabled>Pause</button></div>
+<div id="status" role="status">Ready.</div><div id="progress"></div><div id="results"></div>
+<button id="csv" class="secondary" disabled>Download CSV</button>
+<p class="disclaimer">Keywords are searched individually. CSV columns: S. No., Keyword, Rank. Rank is an estimated organic position (1–100), or NF if not found. Google may vary result counts and layouts, so verify important rankings manually. If Google requests verification, complete it in the opened tab, then resume.</p>
+</main><script src="popup.js"></script></body></html>
