@@ -1,6 +1,6 @@
 # Keyword Rank Tracker
 
-**Version:** 1.4.5  
+**Version:** 1.4.6  
 **Platform:** Chrome / Chromium-based browsers (Manifest V3)
 
 A lightweight browser extension that checks a domain against Google search results for a list of keywords and exports the results as CSV.
