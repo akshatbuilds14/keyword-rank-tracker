@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Keyword Rank Tracker",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "description": "Checks approximate Google organic keyword rankings with resumable scans and CSV export.",
   "icons": {
     "16": "icons/icon16.png",

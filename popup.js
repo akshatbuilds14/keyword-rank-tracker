@@ -6,21 +6,21 @@ function render(){
   const card=document.createElement("div");card.className="result";
   const head=document.createElement("div");head.className="result-head";
   const kw=document.createElement("div");kw.className="keyword";kw.textContent=`${i+1}. ${r.keyword}`;
-  const rank=document.createElement("div");rank.className="rank";rank.textContent=r.rank==null?"NF":`#${r.rank}`;
+  const rank=document.createElement("div");rank.className="rank";rank.textContent=r.rank==null?"NF":(typeof r.rank==="number"?`#${r.rank}`:r.rank);
   head.append(kw,rank);
   const meta=document.createElement("div");meta.className="meta";
-  const pageText=r.rank==null?"Not found in the first 100 organic results":`Google position ${r.rank} · page ${r.pageFound||"?"}`;
+  const pageText=r.rank==null?"Not found in the first 100 organic results":(typeof r.rank==="number"?`Google position ${r.rank} · page ${r.pageFound||"?"}`:"Skipped by you — not checked");
   const counts=(r.diagnostics||[]).map(d=>`P${d.page}: ${d.organicResults}`).join(" | ");
   meta.textContent=[pageText,r.url||"",counts?`Organic listings extracted — ${counts}`:""].filter(Boolean).join(" · ");
   card.append(head,meta);root.append(card);
  });
 }
 function update(m){
- if(m.type==="PROGRESS"){$("status").textContent=m.text;$("run").disabled=true;$("resume").disabled=true;$("stop").disabled=false}
+ if(m.type==="PROGRESS"){$("status").textContent=m.text;$("run").disabled=true;$("resume").disabled=true;$("stop").disabled=false;$("skip").disabled=true}
  if(m.type==="RESULT"){latest=m.results||[];render();$("csv").disabled=!latest.length}
- if(m.type==="CAPTCHA"){$("status").textContent=m.text;$("resume").disabled=false;$("run").disabled=true;$("stop").disabled=true}
- if(m.type==="PAUSED"){$("status").textContent=m.text;$("resume").disabled=false;$("run").disabled=false;$("stop").disabled=true}
- if(m.type==="DONE"){$("status").textContent=m.text;$("run").disabled=false;$("resume").disabled=true;$("stop").disabled=true}
+ if(m.type==="CAPTCHA"){$("status").textContent=m.text;$("resume").disabled=false;$("run").disabled=true;$("stop").disabled=true;$("skip").disabled=false}
+ if(m.type==="PAUSED"){$("status").textContent=m.text;$("resume").disabled=false;$("run").disabled=false;$("stop").disabled=true;$("skip").disabled=false}
+ if(m.type==="DONE"){$("status").textContent=m.text;$("run").disabled=false;$("resume").disabled=true;$("stop").disabled=true;$("skip").disabled=true}
  if(m.type==="ERROR"){$("status").textContent=m.text;$("run").disabled=false;$("resume").disabled=false;$("stop").disabled=true}
 }
 chrome.runtime.onMessage.addListener(update);
@@ -28,7 +28,7 @@ async function restore(){
  const s=await chrome.runtime.sendMessage({type:"GET_STATE"});
  if(s?.job){
   latest=s.job.ranked||[];render();$("csv").disabled=!latest.length;
-  $("run").disabled=!s.paused;$("stop").disabled=!!s.paused;$("resume").disabled=!s.paused;
+  $("run").disabled=!s.paused;$("stop").disabled=!!s.paused;$("resume").disabled=!s.paused;$("skip").disabled=!s.paused;
   if(s.paused){const c=s.job.checkpoint;$("status").textContent=`Paused at keyword ${c.index+1}: “${c.keyword}”, page ${c.page+1}. Resume retries this exact search.`}
   else $("status").textContent="A keyword research session is running.";
  }
@@ -48,6 +48,7 @@ $("run").onclick=async()=>{
  await chrome.runtime.sendMessage({type:"START",domain,keywords,template});
 };
 $("resume").onclick=()=>chrome.runtime.sendMessage({type:"RESUME"});
+$("skip").onclick=()=>{$("skip").disabled=true;$("resume").disabled=true;chrome.runtime.sendMessage({type:"SKIP"})};
 $("stop").onclick=()=>chrome.runtime.sendMessage({type:"STOP"});
 $("csv").onclick=()=>chrome.runtime.sendMessage({type:"DOWNLOAD_CSV"});
 restore();

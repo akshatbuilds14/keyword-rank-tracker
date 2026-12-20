@@ -21,7 +21,7 @@ function host(v) {
       raw = "https://" + raw;
     }
     const u = new URL(raw);
-    return u.hostname.toLowerCase().replace(/^www\./, "");
+    return u.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "");
   } catch {
     return "";
   }
@@ -72,6 +72,7 @@ async function downloadCsv(name) {
 chrome.runtime.onMessage.addListener((m, s, r) => {
   if (m.type === "START") { start(m).then(() => s && r({ ok: true })); return true; }
   if (m.type === "RESUME") resume();
+  if (m.type === "SKIP") skip();
   if (m.type === "STOP") pause();
   if (m.type === "GET_STATE") { restore().then(() => r({ job, paused })); return true; }
   if (m.type === "DOWNLOAD_CSV") restore().then(() => downloadCsv("keyword-rankings.csv"));
@@ -95,10 +96,11 @@ async function start(m) {
     template: m.template,
     index: 0,
     page: 0,
+    seenCount: 0,
     current: keywords[0],
     ranked: [],
     diagnostics: [],
-    checkpoint: { index: 0, page: 0, keyword: keywords[0], diagnostics: [] }
+    checkpoint: { index: 0, page: 0, keyword: keywords[0], seenCount: 0, diagnostics: [] }
   };
   paused = false;
   busy = false;
@@ -123,6 +125,7 @@ async function navigate() {
   job.page = c.page;
   job.current = c.keyword;
   job.diagnostics = c.diagnostics || [];
+  job.seenCount = c.seenCount ?? job.diagnostics.reduce((n, d) => n + (d.organicResults || 0), 0);
   if (job.index >= job.keywords.length) {
     await downloadCsv("keyword-rankings-complete.csv");
     send({ type: "RESULT", results: job.ranked });
@@ -171,20 +174,19 @@ chrome.runtime.onMessage.addListener(async (m, s) => {
   if (!job || s.tab?.id !== tabId) return;
 
   if (m.type === "HUMAN_CHECK") {
-    busy = false;
-    paused = true;
-    job.checkpoint = { index: job.index, page: job.page, keyword: job.current, diagnostics: job.diagnostics || [] };
-    await persist();
-    chrome.tabs.update(tabId, { active: true }).catch(() => {});
-    await downloadCsv("keyword-rankings-partial.csv");
-    send({ type: "RESULT", results: job.ranked });
-    send({ type: "CAPTCHA", text: `Verification interrupted keyword ${job.index + 1}: “${job.current}”, page ${job.page + 1}. Solve it, then Resume retries this exact page. Completed keywords are not repeated. Partial CSV saved.` });
+    await pauseForBlock(m.reason);
     return;
   }
 
   if (m.type !== "SCRAPED" || paused) return;
   busy = false;
   const links = m.links || [];
+  // Defence in depth: an empty scrape that is not a genuine "no results"
+  // page pauses instead of recording NF.
+  if (links.length === 0 && !m.noResults) {
+    await pauseForBlock("blocked-or-empty");
+    return;
+  }
   const pageListings = m.diagnostics?.listings || [];
 
   job.diagnostics = job.diagnostics || [];
@@ -200,10 +202,14 @@ chrome.runtime.onMessage.addListener(async (m, s) => {
     return h === job.domain || h.endsWith("." + job.domain);
   });
 
-  if (foundIndex >= 0) {
-    // Offset-based ranking formula: rank = (page * 10) + positionWithinPage + 1
-    const positionWithinPage = links[foundIndex].positionWithinPage ?? foundIndex;
-    const rank = (job.page * 10) + positionWithinPage + 1;
+  // Cumulative counting: pages may hold fewer (or more) than 10 organic
+  // results, so rank is based on results actually seen on earlier pages,
+  // never on a page * 10 assumption.
+  const seenBefore = job.seenCount || 0;
+  const positionWithinPage = foundIndex >= 0 ? (links[foundIndex].positionWithinPage ?? foundIndex) : -1;
+  const rank = foundIndex >= 0 ? seenBefore + positionWithinPage + 1 : null;
+
+  if (foundIndex >= 0 && rank <= 100) {
 
     job.ranked.push({
       keyword: job.current,
@@ -215,12 +221,16 @@ chrome.runtime.onMessage.addListener(async (m, s) => {
     });
     job.index++;
     job.page = 0;
+    job.seenCount = 0;
     job.diagnostics = [];
-    job.checkpoint = { index: job.index, page: 0, keyword: job.keywords[job.index] || "", diagnostics: [] };
-  } else if (job.page < 9) {
+    job.checkpoint = { index: job.index, page: 0, keyword: job.keywords[job.index] || "", seenCount: 0, diagnostics: [] };
+  } else if (!m.noResults && job.page < 9 && seenBefore + links.length < 100) {
+    job.seenCount = seenBefore + links.length;
     job.page++;
-    job.checkpoint = { index: job.index, page: job.page, keyword: job.current, diagnostics: job.diagnostics };
+    job.checkpoint = { index: job.index, page: job.page, keyword: job.current, seenCount: job.seenCount, diagnostics: job.diagnostics };
   } else {
+    // Not found within the first 100 organic results (a match beyond
+    // position 100 is reported as NF, never as a rank above 100).
     job.ranked.push({
       keyword: job.current,
       rank: null,
@@ -231,14 +241,58 @@ chrome.runtime.onMessage.addListener(async (m, s) => {
     });
     job.index++;
     job.page = 0;
+    job.seenCount = 0;
     job.diagnostics = [];
-    job.checkpoint = { index: job.index, page: 0, keyword: job.keywords[job.index] || "", diagnostics: [] };
+    job.checkpoint = { index: job.index, page: 0, keyword: job.keywords[job.index] || "", seenCount: 0, diagnostics: [] };
   }
 
   await persist();
   send({ type: "RESULT", results: job.ranked });
   navigate();
 });
+
+// Pause without recording anything for the current keyword, so a blocked,
+// consent or empty Google page can never become a silent NF row.
+async function pauseForBlock(reason) {
+  busy = false;
+  paused = true;
+  job.checkpoint = { index: job.index, page: job.page, keyword: job.current, seenCount: job.seenCount || 0, diagnostics: job.diagnostics || [] };
+  await persist();
+  chrome.tabs.update(tabId, { active: true }).catch(() => {});
+  await downloadCsv("keyword-rankings-partial.csv");
+  send({ type: "RESULT", results: job.ranked });
+  const what = reason === "verification"
+    ? "Google asked for verification"
+    : "Google showed a blocked, consent or empty page instead of results";
+  send({ type: "CAPTCHA", text: `${what} on keyword ${job.index + 1}: “${job.current}”, page ${job.page + 1}. Nothing was recorded for this keyword. Fix it in the opened tab, then Resume retries this exact page — or Skip this keyword. Completed keywords are not repeated. Partial CSV saved.` });
+}
+
+// Skip a stuck keyword: recorded as "Skipped" (never a fake NF), then move on.
+async function skip() {
+  await restore();
+  if (!job) { send({ type: "ERROR", text: "No saved session available." }); return; }
+  const c = job.checkpoint || {};
+  job.index = c.index ?? job.index;
+  job.current = c.keyword || job.current;
+  job.ranked.push({ keyword: job.current, rank: "Skipped", score: 0, url: "", pageFound: null, diagnostics: job.diagnostics || [] });
+  job.index++;
+  job.page = 0;
+  job.seenCount = 0;
+  job.diagnostics = [];
+  job.checkpoint = { index: job.index, page: 0, keyword: job.keywords[job.index] || "", seenCount: 0, diagnostics: [] };
+  paused = false;
+  busy = false;
+  try {
+    if (tabId == null) throw new Error("Missing tab");
+    await chrome.tabs.get(tabId);
+  } catch {
+    const t = await chrome.tabs.create({ url: "about:blank", active: false });
+    tabId = t.id;
+  }
+  await persist();
+  send({ type: "RESULT", results: job.ranked });
+  await navigate();
+}
 
 async function resume() {
   await restore();
@@ -248,6 +302,7 @@ async function resume() {
   job.page = c.page;
   job.current = c.keyword;
   job.diagnostics = c.diagnostics || [];
+  job.seenCount = c.seenCount ?? job.diagnostics.reduce((n, d) => n + (d.organicResults || 0), 0);
   paused = false;
   busy = false;
   try {

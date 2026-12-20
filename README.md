@@ -1,6 +1,6 @@
 # Keyword Rank Tracker
 
-**Version:** 1.4.6  
+**Version:** 1.4.7  
 **Platform:** Chrome / Chromium-based browsers (Manifest V3)
 
 A lightweight browser extension that checks a domain against Google search results for a list of keywords and exports the results as CSV.
@@ -47,7 +47,8 @@ The extension does not require an account or send scan data to a developer-contr
 
 - Google can change its page structure at any time. Extraction may miss results or include an unexpected result module.
 - Google may show consent pages, CAPTCHAs, personalized results, location-dependent results, or other layouts.
-- Google does not guarantee exactly ten organic listings on every page. Therefore, the reported position is an **estimate** based on the requested `start` offset plus the number of extracted organic links on that page. Verify important results manually.
+- Google does not guarantee exactly ten organic listings on every page. The reported position counts the organic listings actually extracted on earlier pages (featured snippets, Top Stories and video carousels are excluded), and never exceeds 100. Verify important results manually.
+- If Google shows a blocked, consent or empty page instead of results, the scan pauses without recording a rank for that keyword; fix it in the opened tab and Resume, or use **Skip keyword** (recorded as `Skipped` in the CSV, not `NF`).
 - `NF` means the domain was not detected in the scanned pages; it does not prove the domain has no ranking.
 - This tool is intended for small, manual checks. Respect Google's terms and avoid excessive automated queries.
 
